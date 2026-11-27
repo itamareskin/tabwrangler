@@ -1,10 +1,10 @@
 import "./OpenTabRow.css";
 import { Button, OverlayTrigger, Tooltip } from "react-bootstrap";
+import settings, { type UrlTimeoutRule } from "../settings";
 import TabFavicon from "../TabFavicon";
 import type { TabLockStatus } from "../tabUtil";
 import { UseNowContext } from "./LockTab";
 import cx from "classnames";
-import settings from "../settings";
 import { shouldFreezeActiveTabTimer } from "../tabUtil";
 import { useContext } from "react";
 import { useStorageSyncPersistQuery } from "../storage";
@@ -41,7 +41,9 @@ export default function OpenTabRow({
   const { data: syncPersistData } = useStorageSyncPersistQuery();
   const now = useContext(UseNowContext);
   const paused = syncPersistData?.paused;
-  const cutOff = now - settings.stayOpen();
+  const urlTimeoutRule = settings.getUrlTimeoutRuleMatch(tab.url);
+  const stayOpen = settings.stayOpenForUrl(tab.url);
+  const cutOff = now - stayOpen;
   const timeRemaining = -1 * Math.round((cutOff - tabTime) / 1000);
   const isOverdue = !tabLockStatus.locked && !windowLocked && !paused && timeRemaining < 0;
 
@@ -117,9 +119,12 @@ export default function OpenTabRow({
             timerFrozen={
               tab.active && isInLastFocusedWindow && shouldFreezeActiveTabTimer(timeRemaining)
             }
+            stayOpen={stayOpen}
             tabLockStatus={tabLockStatus}
-            tabsWillAutoClose={tabsWillAutoClose}
+            // Rule-matched tabs close when their timer expires regardless of `minTabs`.
+            tabsWillAutoClose={tabsWillAutoClose || urlTimeoutRule != null}
             timeRemaining={timeRemaining}
+            urlTimeoutRule={urlTimeoutRule}
             windowLocked={windowLocked}
           />
           <div className="d-flex gap-1">
@@ -186,16 +191,20 @@ function TabVolumeControl({ tab }: { tab: chrome.tabs.Tab }) {
 function TabLockContent({
   isTabActive,
   timerFrozen,
+  stayOpen,
   tabLockStatus,
   tabsWillAutoClose,
   timeRemaining,
+  urlTimeoutRule,
   windowLocked,
 }: {
   isTabActive: boolean;
   timerFrozen: boolean;
+  stayOpen: number;
   tabLockStatus: TabLockStatus;
   tabsWillAutoClose: boolean;
   timeRemaining: number;
+  urlTimeoutRule: UrlTimeoutRule | null;
   windowLocked: boolean;
 }) {
   const { data: syncPersistData } = useStorageSyncPersistQuery();
@@ -253,9 +262,7 @@ function TabLockContent({
         >
           <span>
             <i className="text-primary fas fa-snowflake" />{" "}
-            <time className="font-monospace">
-              {formatSecondsToDhms(settings.stayOpen() / 1000)}
-            </time>
+            <time className="font-monospace">{formatSecondsToDhms(stayOpen / 1000)}</time>
           </span>
         </OverlayTrigger>
       );
@@ -277,6 +284,23 @@ function TabLockContent({
     } else {
       timeLeftContent = (
         <time className="font-monospace">{formatSecondsToDhms(timeRemaining)}</time>
+      );
+    }
+
+    if (urlTimeoutRule != null) {
+      // Surface that this tab's countdown comes from a custom URL rule, not the global timeout.
+      timeLeftContent = (
+        <OverlayTrigger
+          overlay={
+            <Tooltip>
+              {chrome.i18n.getMessage("tabLock_urlTimeoutRule_tooltip", urlTimeoutRule.pattern)}
+            </Tooltip>
+          }
+        >
+          <span>
+            <i className="text-primary fas fa-bolt" /> {timeLeftContent}
+          </span>
+        </OverlayTrigger>
       );
     }
 

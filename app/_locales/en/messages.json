@@ -230,6 +230,58 @@
     "description": "Table column header for list of whitelisted URL strings",
     "message": "URL String"
   },
+  "options_option_urlTimeout_add": {
+    "description": "Button label for adding a custom auto-close time rule",
+    "message": "Add rule"
+  },
+  "options_option_urlTimeout_description": {
+    "description": "Explains the custom auto-close time rules section",
+    "message": "Tabs whose URL contains one of these patterns are closed after their own inactivity time instead of the global one above, and are closed even when the minimum tab count would otherwise hold them open. The first matching rule wins. Useful for throwaway pages like Slack, Zoom, or Notion redirect tabs."
+  },
+  "options_option_urlTimeout_durationHeader": {
+    "description": "Table column header for the inactivity time of a custom auto-close rule",
+    "message": "Close after"
+  },
+  "options_option_urlTimeout_empty": {
+    "description": "Message shown when there are no custom auto-close time rules",
+    "message": "No custom auto-close times yet. Use the form above to add one."
+  },
+  "options_option_urlTimeout_label": {
+    "description": "Label preceding input for adding a custom auto-close time rule",
+    "message": "Close tabs with URLs containing:"
+  },
+  "options_option_urlTimeout_afterLabel": {
+    "description": "Label between the URL pattern input and the duration input",
+    "message": "after"
+  },
+  "options_option_urlTimeout_remove": {
+    "description": "Button label for removing a custom auto-close time rule",
+    "message": "Remove"
+  },
+  "options_option_urlTimeout_unit_days": {
+    "description": "Duration unit option for custom auto-close rules",
+    "message": "days"
+  },
+  "options_option_urlTimeout_unit_hours": {
+    "description": "Duration unit option for custom auto-close rules",
+    "message": "hours"
+  },
+  "options_option_urlTimeout_unit_minutes": {
+    "description": "Duration unit option for custom auto-close rules",
+    "message": "minutes"
+  },
+  "options_option_urlTimeout_unit_seconds": {
+    "description": "Duration unit option for custom auto-close rules",
+    "message": "seconds"
+  },
+  "options_option_urlTimeout_urlHeader": {
+    "description": "Table column header for list of custom auto-close rule URL patterns",
+    "message": "URL String"
+  },
+  "options_section_urlTimeout": {
+    "description": "Heading for the custom auto-close time rules section",
+    "message": "Custom auto-close times"
+  },
   "options_option_clearOnQuit_label": {
     "description": "Label for checkbox to clear the tab list after quitting the Browser",
     "message": "Clear closed tabs list on quit"
@@ -466,6 +518,16 @@
       }
     }
   },
+  "tabLock_urlTimeoutRule_tooltip": {
+    "description": "Tooltip on a tab's countdown when a custom auto-close rule applies",
+    "message": "Custom auto-close time: matches '$pattern$'",
+    "placeholders": {
+      "pattern": {
+        "content": "$1",
+        "example": "slack.com"
+      }
+    }
+  },
   "tabLock_lockedReason_paused": {
     "description": "Label for a tab when the extension is paused",
     "message": "Paused"
@@ -639,6 +701,10 @@
   "settings_setsecondsInactive_error": {
     "description": "Error shown when invalid seconds inactive setting is supplied.",
     "message": "Seconds Inactive must be greater than or equal to 0 and less than 60"
+  },
+  "settings_seturlTimeoutRules_error": {
+    "description": "Error shown when an invalid custom auto-close rule is supplied.",
+    "message": "Each custom auto-close rule needs a non-empty URL pattern and a time greater than 0 seconds"
   },
   "corral_sortBy": {
     "description": "Label prefixing sort order of the tab corral",

@@ -2,6 +2,7 @@ import {
   AVERAGE_TAB_BYTES_SIZE,
   TabLockStatus,
   getTabLockStatus,
+  getUrlTimeoutRuleMatch,
   getWhitelistMatch,
 } from "./tabUtil";
 import Menus from "./menus";
@@ -15,6 +16,16 @@ export type LockTabSortOrderOption =
   | "tabOrder";
 export type MinTabsStrategyOption = "allWindows" | "givenWindow";
 export type SettingsSchemaWrangleOption = "exactURLMatch" | "hostnameAndTitleMatch" | "withDupes";
+
+/**
+ * A per-URL override of the global inactivity timeout. Any tab whose URL contains `pattern` (same
+ * substring matching as the whitelist) is considered stale after `seconds` of inactivity instead of
+ * the global `minutesInactive` + `secondsInactive`.
+ */
+export interface UrlTimeoutRule {
+  pattern: string;
+  seconds: number;
+}
 
 export interface SettingsSchema {
   corralTabSortOrder: string | null;
@@ -32,12 +43,14 @@ export interface SettingsSchema {
   purgeClosedTabs: boolean;
   secondsInactive: number;
   showBadgeCount: boolean;
+  urlTimeoutRules: UrlTimeoutRule[];
   whitelist: string[];
   wrangleOption: SettingsSchemaWrangleOption;
 }
 
 const defaultLockedIds: Array<number> = [];
 const defaultLockedWindowIds: Array<number> = [];
+const defaultUrlTimeoutRules: Array<UrlTimeoutRule> = [];
 
 export const SETTINGS_DEFAULTS: SettingsSchema = {
   // Saved sort order for list of closed tabs. When null, default sort is used (resverse chrono.)
@@ -86,6 +99,10 @@ export const SETTINGS_DEFAULTS: SettingsSchema = {
 
   // When true, shows the number of closed tabs in the list as a badge on the browser icon.
   showBadgeCount: false,
+
+  // Per-URL overrides of the inactivity timeout. The first rule whose pattern matches a tab's URL
+  // determines how long that tab stays open; tabs matching no rule use the global timeout.
+  urlTimeoutRules: defaultUrlTimeoutRules,
 
   // An array of patterns to check against. If a URL matches a pattern, it is never locked.
   whitelist: ["about:", "chrome://"],
@@ -158,6 +175,10 @@ const Settings = {
 
   getWhitelistMatch(url: string | undefined): string | null {
     return getWhitelistMatch(url, { whitelist: this.get("whitelist") });
+  },
+
+  getUrlTimeoutRuleMatch(url: string | undefined): UrlTimeoutRule | null {
+    return getUrlTimeoutRuleMatch(url, { urlTimeoutRules: this.get("urlTimeoutRules") });
   },
 
   getTabLockStatus(tab: chrome.tabs.Tab): TabLockStatus {
@@ -291,6 +312,27 @@ const Settings = {
       }
       return Settings.setValue("secondsInactive", secondsInactive);
     },
+
+    urlTimeoutRules(urlTimeoutRules: UrlTimeoutRule[]): Promise<void> {
+      const isValid =
+        Array.isArray(urlTimeoutRules) &&
+        urlTimeoutRules.every(
+          (rule) =>
+            rule != null &&
+            typeof rule.pattern === "string" &&
+            /\S/.test(rule.pattern) &&
+            typeof rule.seconds === "number" &&
+            Number.isFinite(rule.seconds) &&
+            rule.seconds > 0,
+        );
+      if (!isValid) {
+        throw Error(
+          chrome.i18n.getMessage("settings_seturlTimeoutRules_error") ||
+            "Error: settings.seturlTimeoutRules",
+        );
+      }
+      return Settings.setValue("urlTimeoutRules", urlTimeoutRules);
+    },
   } as Partial<{ [K in keyof SettingsSchema]: (value: SettingsSchema[K]) => Promise<void> }>,
 
   set<K extends keyof SettingsSchema>(key: K, value: SettingsSchema[K]): Promise<void> {
@@ -334,13 +376,23 @@ const Settings = {
   },
 
   /**
-   * Returns the number of milliseconds that tabs should stay open for without being used.
+   * Returns the number of milliseconds that tabs should stay open for without being used. This is
+   * the global default; see `stayOpenForUrl` for the per-tab value once URL rules are considered.
    */
   stayOpen(): number {
     return (
       Number(this.get("minutesInactive")) * 60000 + // minutes
       Number(this.get("secondsInactive")) * 1000 // seconds
     );
+  },
+
+  /**
+   * Returns the number of milliseconds a tab with the given URL should stay open for without being
+   * used: the first matching `urlTimeoutRules` entry if there is one, else the global `stayOpen()`.
+   */
+  stayOpenForUrl(url: string | undefined): number {
+    const rule = this.getUrlTimeoutRuleMatch(url);
+    return rule == null ? this.stayOpen() : rule.seconds * 1000;
   },
 
   toggleTabs(tabs: chrome.tabs.Tab[]) {

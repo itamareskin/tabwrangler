@@ -1,5 +1,5 @@
 import { exportData, importData } from "../actions/importExportActions";
-import settings, { type SettingsSchema } from "../settings";
+import settings, { type SettingsSchema, type UrlTimeoutRule } from "../settings";
 import { useEffect, useRef, useState } from "react";
 import { useStorageSyncPersistQuery, useStorageSyncQuery } from "../storage";
 import Button from "react-bootstrap/Button";
@@ -26,11 +26,15 @@ export default function OptionsTab() {
   const importExportAlertTimeoutRef = useRef<number>(null);
   const theme: string = syncPersistData?.theme ?? "system";
   const whitelist: string[] = syncData?.whitelist ?? [];
+  const urlTimeoutRules: UrlTimeoutRule[] = syncData?.urlTimeoutRules ?? [];
   const [errors, setErrors] = useState<Error[]>([]);
   const [importExportAlertVisible, setImportExportAlertVisible] = useState(false);
   const [importExportErrors, setImportExportErrors] = useState<Error[]>([]);
   const [importExportOperationName, setImportExportOperationName] = useState("");
   const [newPattern, setNewPattern] = useState("");
+  const [newRulePattern, setNewRulePattern] = useState("");
+  const [newRuleAmount, setNewRuleAmount] = useState("5");
+  const [newRuleUnit, setNewRuleUnit] = useState<DurationUnit>("seconds");
   const saveAlertTimeoutRef = useRef<number>(null);
   const [saveAlertVisible, setSaveAlertVisible] = useState(false);
   const [showFilterTabGroupsOption, setShowFilterTabGroupsOption] = useState(false);
@@ -125,6 +129,28 @@ export default function OptionsTab() {
   function handleSettingsChange(event: React.ChangeEvent<HTMLInputElement>) {
     event.persist();
     debouncedHandleSettingsChange(event);
+  }
+
+  const newRuleSeconds = parseDurationSeconds(newRuleAmount, newRuleUnit);
+  const isNewRuleValid = isValidPattern(newRulePattern) && newRuleSeconds > 0;
+
+  function addUrlTimeoutRule(event: React.FormEvent<HTMLElement>) {
+    event.preventDefault();
+    if (!isNewRuleValid) return;
+
+    // Replace an existing rule for the same pattern instead of adding a duplicate, so editing a
+    // rule's time is as simple as re-adding it.
+    const nextRules = urlTimeoutRules.filter((rule) => rule.pattern !== newRulePattern);
+    nextRules.push({ pattern: newRulePattern, seconds: newRuleSeconds });
+    saveSetting("urlTimeoutRules", nextRules);
+    setNewRulePattern("");
+  }
+
+  function handleClickRemoveUrlTimeoutRule(pattern: string) {
+    saveSetting(
+      "urlTimeoutRules",
+      urlTimeoutRules.filter((rule) => rule.pattern !== pattern),
+    );
   }
 
   function importExportDataWithFeedback<T>(
@@ -463,6 +489,115 @@ export default function OptionsTab() {
           </tbody>
         </table>
 
+        <h5 className="mt-3">{chrome.i18n.getMessage("options_section_urlTimeout")}</h5>
+        <div className="row">
+          <div className="col-9">
+            <p className="form-text">
+              {chrome.i18n.getMessage("options_option_urlTimeout_description")}
+            </p>
+            <form onSubmit={addUrlTimeoutRule}>
+              <label className="form-label" htmlFor="url-timeout-pattern">
+                {chrome.i18n.getMessage("options_option_urlTimeout_label")}
+              </label>
+              <div className="input-group">
+                <input
+                  className="form-control"
+                  id="url-timeout-pattern"
+                  onChange={(event) => {
+                    setNewRulePattern(event.target.value);
+                  }}
+                  placeholder="slack.com"
+                  style={{ flex: 3 }}
+                  type="text"
+                  value={newRulePattern}
+                />
+                <span className="input-group-text">
+                  {chrome.i18n.getMessage("options_option_urlTimeout_afterLabel")}
+                </span>
+                <input
+                  className="form-control"
+                  id="url-timeout-amount"
+                  min="1"
+                  onChange={(event) => {
+                    setNewRuleAmount(event.target.value);
+                  }}
+                  title={chrome.i18n.getMessage("options_option_urlTimeout_durationHeader")}
+                  type="number"
+                  value={newRuleAmount}
+                />
+                <select
+                  className="form-select"
+                  id="url-timeout-unit"
+                  onChange={(event) => {
+                    setNewRuleUnit(event.target.value as DurationUnit);
+                  }}
+                  value={newRuleUnit}
+                >
+                  {DURATION_UNITS.map((unit) => (
+                    <option key={unit} value={unit}>
+                      {chrome.i18n.getMessage(`options_option_urlTimeout_unit_${unit}`)}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  disabled={!isNewRuleValid}
+                  id="addUrlTimeoutRule"
+                  type="submit"
+                  variant="secondary"
+                >
+                  {chrome.i18n.getMessage("options_option_urlTimeout_add")}
+                </Button>
+              </div>
+              <p className="form-text">
+                {chrome.i18n.getMessage("options_option_autoLock_example")}
+              </p>
+            </form>
+          </div>
+        </div>
+        <table className="table table-hover">
+          <thead>
+            <tr>
+              <th style={{ width: "100%" }}>
+                {chrome.i18n.getMessage("options_option_urlTimeout_urlHeader")}
+              </th>
+              <th style={{ whiteSpace: "nowrap" }}>
+                {chrome.i18n.getMessage("options_option_urlTimeout_durationHeader")}
+              </th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {urlTimeoutRules.length === 0 ? (
+              <tr>
+                <td className="text-center" colSpan={3}>
+                  {chrome.i18n.getMessage("options_option_urlTimeout_empty")}
+                </td>
+              </tr>
+            ) : (
+              urlTimeoutRules.map((rule) => (
+                <tr className="align-middle" key={rule.pattern}>
+                  <td>
+                    <code>{rule.pattern}</code>
+                  </td>
+                  <td style={{ whiteSpace: "nowrap" }}>{formatSecondsAsDuration(rule.seconds)}</td>
+                  <td>
+                    <Button
+                      className="my-n1"
+                      size="sm"
+                      variant="outline-secondary"
+                      onClick={() => {
+                        handleClickRemoveUrlTimeoutRule(rule.pattern);
+                      }}
+                    >
+                      {chrome.i18n.getMessage("options_option_urlTimeout_remove")}
+                    </Button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+
         <h5 className="mt-3">{chrome.i18n.getMessage("options_section_importExport")}</h5>
         <div className="row">
           <div className="col-9">{chrome.i18n.getMessage("options_importExport_description")}</div>
@@ -605,54 +740,6 @@ function InactiveTimeOption({
     handleSecondsInactiveChange(Math.min(59, seconds)),
   );
 
-  function formatInactiveDuration(
-    days: number,
-    hours: number,
-    minutes: number,
-    seconds: number,
-  ): string {
-    const parts: string[] = [];
-    if (days > 0)
-      parts.push(
-        chrome.i18n.getMessage(
-          days === 1
-            ? "options_option_timeInactive_duration_day"
-            : "options_option_timeInactive_duration_days",
-          [String(days)],
-        ),
-      );
-    if (hours > 0)
-      parts.push(
-        chrome.i18n.getMessage(
-          hours === 1
-            ? "options_option_timeInactive_duration_hour"
-            : "options_option_timeInactive_duration_hours",
-          [String(hours)],
-        ),
-      );
-    if (minutes > 0)
-      parts.push(
-        chrome.i18n.getMessage(
-          minutes === 1
-            ? "options_option_timeInactive_duration_minute"
-            : "options_option_timeInactive_duration_minutes",
-          [String(minutes)],
-        ),
-      );
-    if (seconds > 0)
-      parts.push(
-        chrome.i18n.getMessage(
-          seconds === 1
-            ? "options_option_timeInactive_duration_second"
-            : "options_option_timeInactive_duration_seconds",
-          [String(seconds)],
-        ),
-      );
-    return parts.length > 0
-      ? parts.join(", ")
-      : chrome.i18n.getMessage("options_option_timeInactive_duration_seconds", ["0"]);
-  }
-
   return (
     <>
       <label className="form-label mt-3">
@@ -690,6 +777,77 @@ function InactiveTimeOption({
       </div>
     </>
   );
+}
+
+function formatInactiveDuration(
+  days: number,
+  hours: number,
+  minutes: number,
+  seconds: number,
+): string {
+  const parts: string[] = [];
+  if (days > 0)
+    parts.push(
+      chrome.i18n.getMessage(
+        days === 1
+          ? "options_option_timeInactive_duration_day"
+          : "options_option_timeInactive_duration_days",
+        [String(days)],
+      ),
+    );
+  if (hours > 0)
+    parts.push(
+      chrome.i18n.getMessage(
+        hours === 1
+          ? "options_option_timeInactive_duration_hour"
+          : "options_option_timeInactive_duration_hours",
+        [String(hours)],
+      ),
+    );
+  if (minutes > 0)
+    parts.push(
+      chrome.i18n.getMessage(
+        minutes === 1
+          ? "options_option_timeInactive_duration_minute"
+          : "options_option_timeInactive_duration_minutes",
+        [String(minutes)],
+      ),
+    );
+  if (seconds > 0)
+    parts.push(
+      chrome.i18n.getMessage(
+        seconds === 1
+          ? "options_option_timeInactive_duration_second"
+          : "options_option_timeInactive_duration_seconds",
+        [String(seconds)],
+      ),
+    );
+  return parts.length > 0
+    ? parts.join(", ")
+    : chrome.i18n.getMessage("options_option_timeInactive_duration_seconds", ["0"]);
+}
+
+const DURATION_UNITS = ["seconds", "minutes", "hours", "days"] as const;
+type DurationUnit = (typeof DURATION_UNITS)[number];
+const SECONDS_PER_UNIT: Record<DurationUnit, number> = {
+  days: 24 * 60 * 60,
+  hours: 60 * 60,
+  minutes: 60,
+  seconds: 1,
+};
+
+function parseDurationSeconds(amount: string, unit: DurationUnit): number {
+  const parsed = parseInt(amount, 10);
+  if (isNaN(parsed) || parsed <= 0) return 0;
+  return parsed * SECONDS_PER_UNIT[unit];
+}
+
+function formatSecondsAsDuration(totalSeconds: number): string {
+  const days = Math.floor(totalSeconds / SECONDS_PER_UNIT.days);
+  const hours = Math.floor((totalSeconds % SECONDS_PER_UNIT.days) / SECONDS_PER_UNIT.hours);
+  const minutes = Math.floor((totalSeconds % SECONDS_PER_UNIT.hours) / 60);
+  const seconds = totalSeconds % 60;
+  return formatInactiveDuration(days, hours, minutes, seconds);
 }
 
 function isValidPattern(pattern: string) {

@@ -1,6 +1,7 @@
 import { ASYNC_LOCK, migrateLocal } from "./js/storage";
 import {
   findTabsToCloseCandidates,
+  getUrlTimeoutRuleMatch,
   initTabs,
   isTabLocked,
   makeTabPersistKey,
@@ -19,12 +20,12 @@ import {
   wrangleOtherTabs,
   wrangleTabsToRight,
 } from "./js/commands";
+import { removeAllSavedTabs, setTabTimes } from "./js/actions/localStorageActions";
+import settings, { UrlTimeoutRule } from "./js/settings";
 import { CHECK_TO_CLOSE_INTERVAL_MS } from "./js/constants";
 import Menus from "./js/menus";
 import { TabTimes } from "./js/types";
 import { debounce } from "lodash-es";
-import { removeAllSavedTabs } from "./js/actions/localStorageActions";
-import settings from "./js/settings";
 
 const menus = new Menus();
 
@@ -205,6 +206,15 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         initTabs();
       }
 
+      if (changes.urlTimeoutRules) {
+        // Same idea, but scoped: only tabs whose effective timeout changed get a fresh countdown
+        // so editing one rule does not restart the clock on every other open tab.
+        resetTabTimesForChangedRules(
+          changes.urlTimeoutRules.oldValue ?? [],
+          changes.urlTimeoutRules.newValue ?? [],
+        );
+      }
+
       if (changes["persist:settings"]) {
         if (
           changes["persist:settings"]?.newValue.paused !==
@@ -225,6 +235,25 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     }
   }
 });
+
+/**
+ * Resets the countdown of every tab whose stay-open duration differs between `oldRules` and
+ * `newRules`, so a newly added short timeout does not instantly close tabs that were already open.
+ */
+async function resetTabTimesForChangedRules(
+  oldRules: UrlTimeoutRule[],
+  newRules: UrlTimeoutRule[],
+): Promise<void> {
+  const tabs = await chrome.tabs.query({ windowType: "normal" });
+  const tabIdsToReset: string[] = [];
+  for (const tab of tabs) {
+    if (tab.id == null) continue;
+    const oldSeconds = getUrlTimeoutRuleMatch(tab.url, { urlTimeoutRules: oldRules })?.seconds;
+    const newSeconds = getUrlTimeoutRuleMatch(tab.url, { urlTimeoutRules: newRules })?.seconds;
+    if (oldSeconds !== newSeconds) tabIdsToReset.push(String(tab.id));
+  }
+  if (tabIdsToReset.length > 0) await setTabTimes(tabIdsToReset, Date.now());
+}
 
 let checkToCloseTimeout: NodeJS.Timeout | undefined;
 function scheduleCheckToClose() {

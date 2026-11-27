@@ -5,7 +5,7 @@ import {
   setTabTime,
   setTabTimes,
 } from "./actions/localStorageActions";
-import settings, { SettingsSchemaWrangleOption } from "./settings";
+import settings, { SettingsSchemaWrangleOption, UrlTimeoutRule } from "./settings";
 import { ACTIVE_TAB_TIMER_FREEZE_WINDOW_MS } from "./constants";
 import { TabTimes } from "./types";
 
@@ -163,6 +163,23 @@ export function getWhitelistMatch(
   return null;
 }
 
+/**
+ * Returns the first URL timeout rule whose pattern is a substring of `url`, or null if none match.
+ * Matching is intentionally identical to `getWhitelistMatch` so users can reuse the same patterns.
+ */
+export function getUrlTimeoutRuleMatch(
+  url: string | undefined,
+  { urlTimeoutRules }: { urlTimeoutRules: UrlTimeoutRule[] },
+): UrlTimeoutRule | null {
+  if (url == null) return null;
+  for (let i = 0; i < urlTimeoutRules.length; i++) {
+    if (url.indexOf(urlTimeoutRules[i].pattern) !== -1) {
+      return urlTimeoutRules[i];
+    }
+  }
+  return null;
+}
+
 export type TabLockStatus =
   | { locked: false }
   | { locked: true; reason: "audible" }
@@ -242,7 +259,7 @@ export function findTabsToCloseCandidates(
   tabTimes: TabTimes,
   tabs: chrome.tabs.Tab[],
 ): chrome.tabs.Tab[] {
-  const cutOff = Date.now() - settings.stayOpen();
+  const now = Date.now();
   const minTabs = settings.get("minTabs");
   const unlockedTabs = tabs.filter(
     (tab) =>
@@ -255,14 +272,36 @@ export function findTabsToCloseCandidates(
       }),
   );
 
-  if (unlockedTabs.length - minTabs <= 0) return [];
+  // Tabs matching a URL timeout rule have their own, usually much shorter, timeout and are closed
+  // as soon as it expires regardless of `minTabs`: the user has explicitly marked them disposable.
+  const ruleCandidates: chrome.tabs.Tab[] = [];
+  const defaultTabs: chrome.tabs.Tab[] = [];
+  for (const tab of unlockedTabs) {
+    const rule = settings.getUrlTimeoutRuleMatch(tab.url);
+    if (rule == null) {
+      defaultTabs.push(tab);
+    } else if (tab.id != null && isTabTimeExpired(tabTimes[tab.id], now - rule.seconds * 1000)) {
+      ruleCandidates.push(tab);
+    }
+  }
 
-  const tabIdsToCut = getTabIdsOlderThan(tabTimes, cutOff);
-  const candidates = unlockedTabs.filter((tab) => tab.id != null && tabIdsToCut.has(tab.id));
+  // `minTabs` is enforced against the tabs that will remain open once rule-matched tabs close.
+  const remainingUnlockedCount = unlockedTabs.length - ruleCandidates.length;
+  if (remainingUnlockedCount - minTabs <= 0) return ruleCandidates;
+
+  const cutOff = now - settings.stayOpen();
+  const candidates = defaultTabs.filter(
+    (tab) => tab.id != null && isTabTimeExpired(tabTimes[tab.id], cutOff),
+  );
   candidates.sort((a, b) => {
     if (a.lastAccessed == null || b.lastAccessed == null) return 0;
     return a.lastAccessed - b.lastAccessed;
   });
 
-  return candidates.splice(0, unlockedTabs.length - minTabs);
+  return [...ruleCandidates, ...candidates.splice(0, remainingUnlockedCount - minTabs)];
+}
+
+function isTabTimeExpired(tabTime: number | undefined, cutOff: number): boolean {
+  // Mirrors `getTabIdsOlderThan`: a tab with no recorded time yet is never a candidate.
+  return tabTime != null && tabTime < cutOff;
 }

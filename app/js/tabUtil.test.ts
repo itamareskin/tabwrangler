@@ -6,6 +6,7 @@ import {
   getTabIdsOlderThan,
   getTabLockStatus,
   getURLPositionFilterByWrangleOption,
+  getUrlTimeoutRuleMatch,
   getWhitelistMatch,
   makeTabPersistKey,
   shouldFreezeActiveTabTimer,
@@ -235,6 +236,42 @@ describe("getWhitelistMatch", () => {
   });
 });
 
+describe("getUrlTimeoutRuleMatch", () => {
+  const RULES = [
+    { pattern: "slack.com", seconds: 5 },
+    { pattern: "zoom.us", seconds: 10 },
+  ];
+
+  test("returns the matching rule", () => {
+    expect(
+      getUrlTimeoutRuleMatch("https://us02web.zoom.us/j/123", { urlTimeoutRules: RULES }),
+    ).toEqual({ pattern: "zoom.us", seconds: 10 });
+  });
+
+  test("returns the first matching rule when several match", () => {
+    const rules = [
+      { pattern: "slack", seconds: 5 },
+      { pattern: "slack.com", seconds: 30 },
+    ];
+    expect(getUrlTimeoutRuleMatch("https://app.slack.com/", { urlTimeoutRules: rules })).toEqual({
+      pattern: "slack",
+      seconds: 5,
+    });
+  });
+
+  test("returns null when no rule matches", () => {
+    expect(getUrlTimeoutRuleMatch("https://github.com", { urlTimeoutRules: RULES })).toBeNull();
+  });
+
+  test("returns null when there are no rules", () => {
+    expect(getUrlTimeoutRuleMatch("https://app.slack.com", { urlTimeoutRules: [] })).toBeNull();
+  });
+
+  test("returns null for an undefined URL", () => {
+    expect(getUrlTimeoutRuleMatch(undefined, { urlTimeoutRules: RULES })).toBeNull();
+  });
+});
+
 describe("getTabLockStatus", () => {
   const defaultOptions = {
     filterAudio: false,
@@ -396,7 +433,11 @@ describe("shouldFreezeActiveTabTimer", () => {
 describe("findTabsToCloseCandidates", () => {
   const OLD_TIME = 0; // always older than any real cutOff
 
-  function mockSettings({ minTabs = 2, stayOpen = 60_000 } = {}) {
+  function mockSettings({
+    minTabs = 2,
+    stayOpen = 60_000,
+    urlTimeoutRules = [] as Array<{ pattern: string; seconds: number }>,
+  } = {}) {
     settings.get = jest.fn().mockImplementation((key: string) => {
       switch (key) {
         case "minTabs":
@@ -409,6 +450,8 @@ describe("findTabsToCloseCandidates", () => {
           return [];
         case "lockedWindowIds":
           return [];
+        case "urlTimeoutRules":
+          return urlTimeoutRules;
         case "whitelist":
           return [];
         default:
@@ -501,6 +544,73 @@ describe("findTabsToCloseCandidates", () => {
       freshTab,
     ]);
     expect(result.map((t) => t.id)).toEqual([1, 2]);
+  });
+
+  describe("urlTimeoutRules", () => {
+    const SLACK_URL = "https://app.slack.com/ssb/redirect?x=1";
+    const RULES = [{ pattern: "slack.com", seconds: 5 }];
+
+    test("closes a rule-matched tab once its own (shorter) timeout expires", () => {
+      mockSettings({ minTabs: 1, stayOpen: 60_000, urlTimeoutRules: RULES });
+      const now = Date.now();
+      // 10s old: past the 5s rule but well within the 60s global timeout.
+      const slackTab = createTab({ id: 1, groupId: -1, url: SLACK_URL });
+      const otherTab = createTab({ id: 2, groupId: -1 });
+      expect(
+        findTabsToCloseCandidates({ "1": now - 10_000, "2": now - 10_000 }, [slackTab, otherTab]),
+      ).toEqual([slackTab]);
+    });
+
+    test("keeps a rule-matched tab open while its own timeout has not expired", () => {
+      mockSettings({ minTabs: 1, stayOpen: 60_000, urlTimeoutRules: RULES });
+      const now = Date.now();
+      const slackTab = createTab({ id: 1, groupId: -1, url: SLACK_URL });
+      const otherTab = createTab({ id: 2, groupId: -1 });
+      expect(
+        findTabsToCloseCandidates({ "1": now - 2_000, "2": now - 2_000 }, [slackTab, otherTab]),
+      ).toEqual([]);
+    });
+
+    test("closes rule-matched tabs even when minTabs would otherwise hold them open", () => {
+      mockSettings({ minTabs: 20, urlTimeoutRules: RULES });
+      const slackTab = createTab({ id: 1, groupId: -1, url: SLACK_URL });
+      const otherTab = createTab({ id: 2, groupId: -1 });
+      expect(
+        findTabsToCloseCandidates({ "1": OLD_TIME, "2": OLD_TIME }, [slackTab, otherTab]),
+      ).toEqual([slackTab]);
+    });
+
+    test("enforces minTabs against the tabs remaining after rule-matched tabs close", () => {
+      // 3 unlocked tabs, one of which is rule-matched and expiring. minTabs=2 → after the slack
+      // tab closes only 2 remain, so no default tab may close.
+      mockSettings({ minTabs: 2, urlTimeoutRules: RULES });
+      const slackTab = createTab({ id: 1, groupId: -1, url: SLACK_URL });
+      const oldTab1 = createTab({ id: 2, groupId: -1 });
+      const oldTab2 = createTab({ id: 3, groupId: -1 });
+      expect(
+        findTabsToCloseCandidates({ "1": OLD_TIME, "2": OLD_TIME, "3": OLD_TIME }, [
+          slackTab,
+          oldTab1,
+          oldTab2,
+        ]),
+      ).toEqual([slackTab]);
+    });
+
+    test("does not close a rule-matched tab that is locked", () => {
+      mockSettings({ minTabs: 1, urlTimeoutRules: RULES });
+      const pinnedSlackTab = createTab({ id: 1, groupId: -1, pinned: true, url: SLACK_URL });
+      const otherTab = createTab({ id: 2, groupId: -1 });
+      expect(
+        findTabsToCloseCandidates({ "1": OLD_TIME, "2": Date.now() }, [pinnedSlackTab, otherTab]),
+      ).toEqual([]);
+    });
+
+    test("does not close a rule-matched tab with no recorded time", () => {
+      mockSettings({ minTabs: 1, urlTimeoutRules: RULES });
+      const slackTab = createTab({ id: 1, groupId: -1, url: SLACK_URL });
+      const otherTab = createTab({ id: 2, groupId: -1 });
+      expect(findTabsToCloseCandidates({ "2": Date.now() }, [slackTab, otherTab])).toEqual([]);
+    });
   });
 
   test("active tab counts toward minTabs total and can itself be closed", () => {
